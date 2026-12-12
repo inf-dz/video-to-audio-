@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2547f5">
+<title>محوّل الفيديو إلى صوت</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root{
+    --ink:#0f1b2d; --paper:#f3f6f9; --panel:#ffffff; --rule:#cbd5df;
+    --muted:#566678; --accent:#2547f5; --accent-ink:#ffffff;
+    --ok:#0f7a5c; --err:#b52f26;
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ink:#e8eef5; --paper:#0c141f; --panel:#142030; --rule:#2b3d52;
+      --muted:#9aabbd; --accent:#7b93ff; --accent-ink:#0c141f;
+      --ok:#3fd0a6; --err:#ff8077;
+      color-scheme:dark;
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--paper); color:var(--ink);
+    font-family:"Tajawal","Segoe UI",system-ui,-apple-system,"Noto Sans Arabic",sans-serif;
+    line-height:1.7; font-size:17px;
+    padding:max(20px,env(safe-area-inset-top)) 18px max(32px,env(safe-area-inset-bottom));
+  }
+  main{max-width:680px;margin:0 auto}
+  h1{font-size:clamp(30px,8vw,46px);line-height:1.2;margin:8px 0 6px;font-weight:800;letter-spacing:0}
+  .lead{margin:0 0 22px;color:var(--muted);font-size:18px}
+
+  /* The stage: the drop zone and the waveform are the same surface */
+  .stage{
+    position:relative; height:190px; border:2px dashed var(--rule); border-radius:18px;
+    background:var(--panel); cursor:pointer; overflow:hidden;
+    display:block; width:100%; padding:0; font:inherit; color:inherit;
+  }
+  .stage:hover,.stage.drag{border-color:var(--accent)}
+  .stage:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+  .stage canvas{position:absolute;inset:0;width:100%;height:100%}
+  .stage .hint{
+    position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:2px;text-align:center;padding:0 16px;pointer-events:none;
+    background:linear-gradient(var(--panel),transparent 35%,transparent 65%,var(--panel));
+  }
+  .hint strong{font-size:20px}
+  .hint span{color:var(--muted);font-size:15px}
+  .stage.loaded{border-style:solid}
+  .stage.loaded .hint{display:none}
+
+  .meta{display:flex;justify-content:space-between;gap:12px;margin:10px 2px 0;color:var(--muted);font-size:15px}
+  .meta b{color:var(--ink);font-weight:700;overflow-wrap:anywhere}
+
+  video{width:100%;max-height:240px;border-radius:12px;margin-top:16px;background:#000;display:none}
+  video.on{display:block}
+
+  .panel{background:var(--panel);border:1px solid var(--rule);border-radius:14px;padding:16px 18px;margin-top:18px}
+  fieldset{border:0;margin:0;padding:0}
+  legend{font-weight:700;margin-bottom:8px;padding:0}
+  .choices{display:flex;gap:10px;flex-wrap:wrap}
+  .choices label{
+    flex:1 1 120px;border:1.5px solid var(--rule);border-radius:10px;padding:10px 12px;cursor:pointer;
+    display:flex;flex-direction:column;
+  }
+  .choices input{position:absolute;opacity:0;pointer-events:none}
+  .choices label:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+  .choices label:has(input:focus-visible){outline:3px solid var(--accent);outline-offset:2px}
+  .choices small{color:var(--muted);font-size:14px;line-height:1.4}
+  .row{margin-top:16px}
+  select{
+    width:100%;font:inherit;color:inherit;background:var(--paper);border:1.5px solid var(--rule);
+    border-radius:10px;padding:10px 12px;
+  }
+  select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+
+  .btn{
+    display:block;width:100%;font:inherit;font-weight:800;font-size:18px;text-align:center;text-decoration:none;
+    background:var(--accent);color:var(--accent-ink);border:0;border-radius:12px;padding:14px 18px;
+    margin-top:18px;cursor:pointer;
+  }
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .btn:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+  .btn.ghost{background:transparent;color:var(--accent);border:2px solid var(--accent)}
+
+  .bar{height:8px;border-radius:99px;background:var(--rule);overflow:hidden;margin-top:18px;display:none}
+  .bar.on{display:block}
+  .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+
+  .status{min-height:1.7em;margin:12px 2px 0;font-size:16px;color:var(--muted)}
+  .status.err{color:var(--err);font-weight:700}
+  .status.ok{color:var(--ok);font-weight:700}
+
+  #result{display:none}
+  #result.on{display:block}
+  audio{width:100%;margin-top:8px}
+  .note{color:var(--muted);font-size:14px;margin-top:22px}
+  @media (prefers-reduced-motion: reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1>من الفيديو إلى الصوت</h1>
+  <p class="lead">اختر فيديو من جهازك، والتحويل يتم داخل المتصفح بدون رفع أي ملف.</p>
+
+  <button type="button" class="stage" id="stage" aria-label="اختر فيديو أو اسحبه هنا">
+    <canvas id="wave"></canvas>
+    <div class="hint">
+      <strong>اضغط لاختيار فيديو</strong>
+      <span>أو اسحب الملف وأفلته هنا</span>
+    </div>
+  </button>
+  <input type="file" id="file" accept="video/*,audio/*" hidden>
+
+  <div class="meta" id="meta" hidden>
+    <b id="fname"></b>
+    <span id="finfo"></span>
+  </div>
+
+  <video id="preview" controls playsinline></video>
+
+  <section class="panel" id="options" hidden>
+    <fieldset>
+      <legend>صيغة الصوت</legend>
+      <div class="choices">
+        <label>
+          <input type="radio" name="fmt" value="mp3" checked>
+          <b>MP3</b>
+          <small>حجم صغير، يشتغل في كل مكان</small>
+        </label>
+        <label>
+          <input type="radio" name="fmt" value="wav">
+          <b>WAV</b>
+          <small>جودة كاملة، حجم كبير</small>
+        </label>
+      </div>
+    </fieldset>
+    <div class="row" id="bitrateRow">
+      <label for="bitrate"><b>جودة MP3</b></label>
+      <select id="bitrate">
+        <option value="96">96 kbps — حجم أصغر</option>
+        <option value="128">128 kbps — متوازنة</option>
+        <option value="192" selected>192 kbps — جودة عالية</option>
+        <option value="320">320 kbps — أعلى جودة</option>
+      </select>
+    </div>
+    <button class="btn" id="convert" disabled>حوّل إلى صوت</button>
+    <div class="bar" id="bar"><i id="barFill"></i></div>
+  </section>
+
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <section class="panel" id="result">
+    <b>الصوت جاهز</b>
+    <audio id="player" controls></audio>
+    <a class="btn" id="download" href="#" download>نزّل الملف</a>
+    <button class="btn ghost" id="again" type="button">حوّل فيديو آخر</button>
+  </section>
+
+  <p class="note">الفيديوهات الكبيرة جدًا (أكثر من حوالي 1 جيجا) قد تستهلك ذاكرة الجهاز، والأفضل تجربتها على ملفات أصغر.</p>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), fileInput = $('file'), canvas = $('wave');
+  const preview = $('preview'), statusEl = $('status');
+  const convertBtn = $('convert'), bar = $('bar'), barFill = $('barFill');
+  const LAME_URL = 'https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js';
+  // للـ APK بدون إنترنت: نزّل lame.min.js وحطه جنب الملف، وغيّر السطر فوق إلى './lame.min.js'
+
+  let audioBuffer = null, srcName = 'audio', objectUrl = null, resultUrl = null, busy = false;
+
+  /* ---------- helpers ---------- */
+  const setStatus = (msg, kind = '') => { statusEl.textContent = msg; statusEl.className = 'status ' + kind; };
+  const setProgress = p => { barFill.style.width = Math.round(p * 100) + '%'; };
+  const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+  const fmtTime = s => { s = Math.round(s); const m = Math.floor(s / 60); return m + ':' + String(s % 60).padStart(2, '0'); };
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+  /* ---------- waveform ---------- */
+  function drawWave(buf) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    const mid = h / 2;
+    ctx.strokeStyle = buf ? cssVar('--accent') : cssVar('--rule');
+    ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (!buf) {
+      ctx.moveTo(0, mid); ctx.lineTo(w, mid);
+    } else {
+      const data = buf.getChannelData(0), step = 3, cols = Math.floor(w / step);
+      const per = Math.floor(data.length / cols) || 1;
+      for (let i = 0; i < cols; i++) {
+        let peak = 0;
+        for (let j = i * per; j < (i + 1) * per && j < data.length; j += Math.ceil(per / 40)) {
+          const v = Math.abs(data[j]); if (v > peak) peak = v;
+        }
+        const x = w - i * step - 1; // RTL: starts from the right
+        const y = Math.max(1.5, peak * (h * 0.46));
+        ctx.moveTo(x, mid - y); ctx.lineTo(x, mid + y);
+      }
+    }
+    ctx.stroke();
+  }
+  window.addEventListener('resize', () => drawWave(audioBuffer));
+  drawWave(null);
+
+  /* ---------- load file ---------- */
+  stage.addEventListener('click', () => !busy && fileInput.click());
+  fileInput.addEventListener('change', () => fileInput.files[0] && loadFile(fileInput.files[0]));
+  ['dragenter', 'dragover'].forEach(e => stage.addEventListener(e, ev => { ev.preventDefault(); stage.classList.add('drag'); }));
+  ['dragleave', 'drop'].forEach(e => stage.addEventListener(e, ev => { ev.preventDefault(); stage.classList.remove('drag'); }));
+  stage.addEventListener('drop', ev => { const f = ev.dataTransfer.files[0]; if (f && !busy) loadFile(f); });
+
+  async function loadFile(file) {
+    resetResult();
+    audioBuffer = null; convertBtn.disabled = true;
+    $('options').hidden = true; stage.classList.remove('loaded'); drawWave(null);
+    if (!/^(video|audio)\//.test(file.type) && !/\.(mp4|mkv|mov|webm|avi|3gp|m4a|mp3|wav|ogg)$/i.test(file.name)) {
+      setStatus('هذا الملف ليس فيديو. اختر ملفًا بصيغة MP4 أو WEBM أو MOV أو 3GP.', 'err'); return;
+    }
+    srcName = file.name.replace(/\.[^.]+$/, '') || 'audio';
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(file);
+    preview.src = objectUrl; preview.classList.add('on');
+
+    setStatus('جاري استخراج الصوت من الفيديو…');
+    busy = true;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AC();
+      const bytes = await file.arrayBuffer();
+      audioBuffer = await ctx.decodeAudioData(bytes);
+      ctx.close && ctx.close();
+    } catch (e) {
+      busy = false;
+      setStatus('ما قدرنا نقرأ الصوت من هذا الملف. ممكن الفيديو بدون صوت، أو صيغته غير مدعومة في المتصفح. جرّب ملف MP4.', 'err');
+      return;
+    }
+    busy = false;
+    $('fname').textContent = file.name;
+    $('finfo').textContent = fmtTime(audioBuffer.duration) + ' · ' + fmtSize(file.size);
+    $('meta').hidden = false;
+    stage.classList.add('loaded'); drawWave(audioBuffer);
+    $('options').hidden = false; convertBtn.disabled = false;
+    setStatus('جاهز للتحويل.');
+  }
+
+  document.querySelectorAll('input[name=fmt]').forEach(r => r.addEventListener('change', () => {
+    $('bitrateRow').style.display = r.value === 'wav' && r.checked ? 'none' : '';
+  }));
+
+  /* ---------- encoders ---------- */
+  function encodeWav(buf) {
+    const ch = Math.min(2, buf.numberOfChannels), len = buf.length, sr = buf.sampleRate;
+    const data = new ArrayBuffer(44 + len * ch * 2), v = new DataView(data);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); v.setUint32(4, 36 + len * ch * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * ch * 2, true); v.setUint16(32, ch * 2, true);
+    v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, len * ch * 2, true);
+    const chans = []; for (let c = 0; c < ch; c++) chans.push(buf.getChannelData(c));
+    let o = 44;
+    for (let i = 0; i < len; i++) for (let c = 0; c < ch; c++) {
+      const s = Math.max(-1, Math.min(1, chans[c][i]));
+      v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); o += 2;
+    }
+    return new Blob([data], { type: 'audio/wav' });
+  }
+
+  function loadLame() {
+    if (window.lamejs) return Promise.resolve();
+    return new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = LAME_URL; s.onload = res; s.onerror = () => rej(new Error('lame'));
+      document.head.appendChild(s);
+    });
+  }
+  const toInt16 = f => {
+    const o = new Int16Array(f.length);
+    for (let i = 0; i < f.length; i++) { const s = Math.max(-1, Math.min(1, f[i])); o[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
+    return o;
+  };
+
+  async function encodeMp3(buf, kbps) {
+    await loadLame();
+    const ch = Math.min(2, buf.numberOfChannels);
+    const enc = new lamejs.Mp3Encoder(ch, buf.sampleRate, kbps);
+    const L = toInt16(buf.getChannelData(0));
+    const R = ch > 1 ? toInt16(buf.getChannelData(1)) : null;
+    const block = 1152 * 20, parts = [];
+    for (let i = 0; i < L.length; i += block) {
+      const out = R ? enc.encodeBuffer(L.subarray(i, i + block), R.subarray(i, i + block))
+                    : enc.encodeBuffer(L.subarray(i, i + block));
+      if (out.length) parts.push(new Uint8Array(out));
+      if ((i / block) % 10 === 0) { setProgress(i / L.length); await tick(); }
+    }
+    const end = enc.flush(); if (end.length) parts.push(new Uint8Array(end));
+    return new Blob(parts, { type: 'audio/mpeg' });
+  }
+
+  /* ---------- convert ---------- */
+  convertBtn.addEventListener('click', async () => {
+    if (!audioBuffer || busy) return;
+    busy = true; convertBtn.disabled = true; resetResult();
+    bar.classList.add('on'); setProgress(0);
+    const fmt = document.querySelector('input[name=fmt]:checked').value;
+    let ext = fmt, blob;
+    try {
+      setStatus('جاري التحويل…'); await tick();
+      if (fmt === 'wav') blob = encodeWav(audioBuffer);
+      else {
+        try { blob = await encodeMp3(audioBuffer, +$('bitrate').value); }
+        catch (e) {
+          if (e.message !== 'lame') throw e;
+          setStatus('تعذر تحميل مكتبة MP3 (تحتاج إنترنت). سنحفظ الملف بصيغة WAV بدلًا منها.');
+          blob = encodeWav(audioBuffer); ext = 'wav';
+        }
+      }
+      setProgress(1);
+      resultUrl = URL.createObjectURL(blob);
+      $('player').src = resultUrl;
+      const a = $('download'); a.href = resultUrl; a.download = srcName + '.' + ext;
+      a.textContent = 'نزّل الملف (' + ext.toUpperCase() + ' · ' + fmtSize(blob.size) + ')';
+      $('result').classList.add('on');
+      setStatus('تم التحويل بنجاح.', 'ok');
+      $('result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (e) {
+      setStatus('فشل التحويل: الذاكرة غير كافية أو الملف كبير جدًا. جرّب فيديو أقصر.', 'err');
+    }
+    bar.classList.remove('on'); busy = false; convertBtn.disabled = false;
+  });
+
+  function resetResult() {
+    $('result').classList.remove('on');
+    if (resultUrl) { URL.revokeObjectURL(resultUrl); resultUrl = null; }
+    $('player').removeAttribute('src');
+  }
+
+  $('again').addEventListener('click', () => {
+    resetResult(); audioBuffer = null; fileInput.value = '';
+    preview.classList.remove('on'); preview.removeAttribute('src');
+    $('options').hidden = true; $('meta').hidden = true;
+    stage.classList.remove('loaded'); drawWave(null); setStatus('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+})();
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+</script>
+</body>
+</html>
